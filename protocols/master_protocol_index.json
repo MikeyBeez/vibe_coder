@@ -1,0 +1,9 @@
+{
+  "protocols": [
+    {
+      "protocol_name": "github_workflow",
+      "file_path": "protocols/github_workflow_protocol.json",
+      "description": "A hierarchical protocol for setting up a new machine for GitHub development and creating a new project."
+    }
+  ]
+}

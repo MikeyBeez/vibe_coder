@@ -1,0 +1,100 @@
+{
+  "protocol_name": "github_workflow",
+  "version": "1.0",
+  "description": "A hierarchical protocol for setting up a new machine for GitHub development and creating a new project.",
+  "steps": [
+    {
+      "step_id": "setup",
+      "name": "Initial Machine Setup",
+      "description": "One-time setup for a new development machine to securely connect to GitHub.",
+      "sub_steps": [
+        {
+          "name": "Install Git",
+          "type": "command",
+          "details": "sudo apt update && sudo apt install git"
+        },
+        {
+          "name": "Configure Git User",
+          "type": "command",
+          "details": "git config --global user.name \"<USERNAME>\" && git config --global user.email \"<EMAIL>\""
+        },
+        {
+          "name": "Generate New SSH Key",
+          "type": "command",
+          "description": "Creates a unique, secure key for this machine.",
+          "details": "ssh-keygen -t ed25519 -C \"<EMAIL>\""
+        },
+        {
+          "name": "Add Public Key to GitHub",
+          "type": "manual_action",
+          "details": "Run 'cat ~/.ssh/id_ed25519.pub', copy the output, and add it as a new SSH key at https://github.com/settings/keys"
+        },
+        {
+          "name": "Verify SSH Connection",
+          "type": "verification",
+          "details": "ssh -T git@github.com",
+          "expected_output": "Hi <USERNAME>! You've successfully authenticated..."
+        },
+        {
+          "name": "Install GitHub CLI",
+          "type": "command",
+          "details": "curl -fsSL https://cli.github.com/packages/githubcli-archive-key.gpg | sudo gpg --dearmor -o /usr/share/keyrings/githubcli-archive-keyring.gpg && echo \"deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\" | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null && sudo apt update && sudo apt install gh"
+        },
+        {
+          "name": "Generate Personal Access Token",
+          "type": "manual_action",
+          "details": "Go to https://github.com/settings/tokens/new. Create a token with 'repo', 'workflow', 'read:org', and 'admin:public_key' scopes."
+        },
+        {
+          "name": "Authenticate GitHub CLI",
+          "type": "command",
+          "details": "gh auth login --with-token <PASTE_TOKEN_HERE>"
+        }
+      ]
+    },
+    {
+      "step_id": "new_project",
+      "name": "New Project Workflow",
+      "description": "Standard procedure for creating a new local project and linking it to a remote GitHub repository.",
+      "sub_steps": [
+        {
+          "name": "Create Local Project Structure",
+          "type": "command",
+          "details": "mkdir -p <PROJECT_NAME> && cd <PROJECT_NAME>"
+        },
+        {
+          "name": "Initialize Git Repository",
+          "type": "command",
+          "details": "git init"
+        },
+        {
+          "name": "Rename Default Branch to 'main'",
+          "type": "command",
+          "details": "git branch -m main"
+        },
+        {
+          "name": "Create Remote Repository on GitHub",
+          "type": "command",
+          "details": "gh repo create <PROJECT_NAME> --public --source=. --remote=origin"
+        },
+        {
+          "name": "Create Initial .gitignore",
+          "type": "command",
+          "details": "echo \"__pycache__/\\n*.pyc\\n.env\" > .gitignore"
+        },
+        {
+          "name": "Make Initial Commit and Push",
+          "type": "command",
+          "details": "git add . && git commit -m \"Initial commit: Add project structure and .gitignore\" && git push -u origin main"
+        },
+        {
+          "name": "Verify Push",
+          "type": "verification",
+          "details": "git status",
+          "expected_output": "On branch main\nYour branch is up to date with 'origin/main'."
+        }
+      ]
+    }
+  ]
+}
+

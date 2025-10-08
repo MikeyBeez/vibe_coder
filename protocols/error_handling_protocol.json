@@ -1,0 +1,89 @@
+{
+  "protocol_name": "error_protocol",
+  "version": "1.0",
+  "description": "A meta-protocol for analyzing failures, hypothesizing root causes, and attempting to self-correct by modifying other protocols or tools. This is the core of the agent's learning loop.",
+  "steps": [
+    {
+      "step_id": "ingestion",
+      "name": "Error Ingestion and Context Gathering",
+      "description": "Collects all relevant data about a failure to create a complete picture of the event.",
+      "inputs": [
+        {"name": "failed_protocol_name", "type": "string", "description": "The name of the protocol that failed."},
+        {"name": "failed_step_id", "type": "string", "description": "The specific step within the protocol that failed."},
+        {"name": "error_logs", "type": "string", "description": "The full stdout and stderr from the failed command."},
+        {"name": "session_history", "type": "json", "description": "The complete conversation history leading up to the error."}
+      ]
+    },
+    {
+      "step_id": "analysis",
+      "name": "Root Cause Analysis (RCA)",
+      "description": "Uses an LLM to analyze the collected data and form a hypothesis about the root cause of the failure.",
+      "sub_steps": [
+        {
+          "name": "Construct Analysis Prompt",
+          "type": "internal_action",
+          "details": "Create a detailed prompt for a powerful LLM (e.g., Gemini) that includes all ingested context and asks for a root cause analysis."
+        },
+        {
+          "name": "Invoke LLM for Analysis",
+          "type": "llm_call",
+          "model_preference": "gemini",
+          "details": "Request a structured JSON output containing a 'hypothesized_cause' and a 'confidence_score'."
+        }
+      ]
+    },
+    {
+      "step_id": "planning",
+      "name": "Formulate Correction Plan",
+      "description": "Based on the root cause hypothesis, generate a step-by-step plan to fix the underlying issue.",
+      "sub_steps": [
+        {
+          "name": "Construct Planning Prompt",
+          "type": "internal_action",
+          "details": "Create a new prompt that provides the hypothesized cause and instructs the LLM to generate a plan using the agent's available tools (`read_protocol`, `write_protocol`, `write_tool`)."
+        },
+        {
+          "name": "Invoke LLM for Planning",
+          "type": "llm_call",
+          "model_preference": "gemini",
+          "details": "Request a structured JSON output containing a list of tool calls with their names and arguments."
+        }
+      ]
+    },
+    {
+      "step_id": "execution",
+      "name": "Execute Correction Plan",
+      "description": "The agent executes the generated plan to modify its own protocols or tools, with human oversight.",
+      "sub_steps": [
+        {
+          "name": "Present Plan to User",
+          "type": "human_in_the_loop",
+          "details": "Display the proposed changes to the user and ask for confirmation before proceeding. Example: 'I plan to modify 'github_workflow_protocol.json'. Do you approve? (y/n)'"
+        },
+        {
+          "name": "Execute Approved Tool Calls",
+          "type": "tool_call",
+          "details": "Iterate through the plan and execute the `write_protocol` or `write_tool` commands."
+        }
+      ]
+    },
+    {
+      "step_id": "reporting",
+      "name": "Report and Verify",
+      "description": "Inform the user of the actions taken and suggest the next steps.",
+      "sub_steps": [
+        {
+          "name": "Report Outcome",
+          "type": "user_output",
+          "details": "Provide a summary of the changes made. Example: 'I have updated the 'github_workflow' protocol to use the new authentication method.'"
+        },
+        {
+          "name": "Recommend Next Action",
+          "type": "user_output",
+          "details": "Suggest that the user re-run the originally failed protocol to verify the fix."
+        }
+      ]
+    }
+  ]
+}
+
