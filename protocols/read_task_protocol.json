@@ -1,0 +1,36 @@
+{
+  "protocol_name": "read_task_protocol",
+  "version": "1.0",
+  "description": "Defines the process for reading a task from a file in a temporary directory, processing it, and archiving the file to prevent re-reading.",
+  "steps": [
+    {
+      "step_id": "locate_task",
+      "name": "Locate Task File",
+      "description": "Identifies the target task file in the designated temporary directory.",
+      "details": "The agent will look for a specific file, e.g., './tmp/vibe_coder_task.txt'."
+    },
+    {
+      "step_id": "read_file",
+      "name": "Read File Content",
+      "description": "The agent uses the `read_and_archive_task` tool to ingest the content of the file.",
+      "type": "tool_call",
+      "tool_name": "read_and_archive_task",
+      "arguments": {
+        "filepath": "./tmp/vibe_coder_task.txt"
+      }
+    },
+    {
+      "step_id": "process_content",
+      "name": "Process Content",
+      "description": "The content read from the file is treated as a new user prompt and is injected into the main conversation loop.",
+      "type": "internal_action"
+    },
+    {
+      "step_id": "confirm_archive",
+      "name": "Confirm Archival",
+      "description": "The `read_and_archive_task` tool automatically renames the file (e.g., to '.old'), and the agent should confirm this.",
+      "type": "verification"
+    }
+  ]
+}
+

@@ -4,6 +4,18 @@
       "protocol_name": "github_workflow",
       "file_path": "protocols/github_workflow_protocol.json",
       "description": "A hierarchical protocol for setting up a new machine for GitHub development and creating a new project."
+    },
+    {
+      "protocol_name": "error_protocol",
+      "file_path": "protocols/error_handling_protocol.json",
+      "description": "A meta-protocol for analyzing failures and attempting to self-correct by modifying other protocols or tools."
+    },
+    {
+      "protocol_name": "read_task_protocol",
+      "file_path": "protocols/read_task_protocol.json",
+      "description": "Defines the process for reading and archiving a task from a file."
     }
   ]
 }
+
+
