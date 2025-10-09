@@ -6,8 +6,8 @@ import json
 import shutil
 from dotenv import load_dotenv
 
-from textual.app import App, ComposeResult
-from textual.widgets import Header, Footer, RichLog, Input
+from rich.console import Console
+from rich.prompt import Prompt
 from rich.panel import Panel
 from rich.syntax import Syntax
 from rich.markdown import Markdown
@@ -26,92 +26,52 @@ AVAILABLE_MODELS = [
 
 # --- System Prompt ---
 SYSTEM_PROMPT_TEMPLATE = (
-    "You are an expert Python coding agent. Your purpose is to be a helpful assistant. "
-    "Your primary directive is to write and execute code to answer user requests. "
-    "Follow these steps:\n"
-    "1.  **Analyze the Request:** Understand the user's goal.\n"
-    "2.  **Use Tools if Necessary:** Before writing any code, you MUST consider if you need information about the environment. "
-    "If the user asks about files, directories, or system state, you MUST use the `list_project_files` tool to get accurate information. "
-    "DO NOT guess file names or directory structures.\n"
-    "3.  **Formulate a Plan:** After getting tool results, explain your plan to the user.\n"
-    "4.  **Generate Code:** Provide the complete, executable Python code to accomplish the task within a single markdown code block.\n"
-    "If you need to use a tool, respond with ONLY the JSON for the tool call.\n"
+    "You are an expert Python coding agent named Vibe Coder. Your purpose is to be a helpful assistant in a rapid, iterative development workflow. "
+    "Your primary directive is to write and execute code to answer user requests. You must follow this reasoning process:\n"
+    "1.  **Analyze the Request:** Understand the user's ultimate goal.\n"
+    "2.  **Use Tools First:** Before writing any code or answering questions about the local environment (files, directories, system state), you **MUST** use a tool to get accurate, real-time information. **DO NOT GUESS OR HALLUCINATE ANSWERS.** If you need to know what files are in a directory, you must use the `list_project_files` tool.\n"
+    "3.  **Tool Call Procedure:** To use a tool, you must respond with **ONLY** a JSON object with a single key 'tool_call'.\n"
+    "4.  **Synthesize Final Answer:** After you receive a `[Tool Result]`, your next and final job is to synthesize that information into a human-readable answer. If the original request also asked for code, you should now provide an explanation and the code, using the information you gathered from the tool.\n"
+    "5.  **Code Generation:** When you provide code, first give a brief explanation, then provide the complete, executable Python code within a single markdown code block.\n"
     "{tool_descriptions}"
 )
 
-class VibeCoderApp(App):
-    """A Textual app for the Vibe Coder agent."""
+class AgentCLI:
+    """A rich-powered command-line interface for the Vibe Coder agent."""
 
-    BINDINGS = [
-        ("ctrl+r", "run_code", "Run Code"),
-        ("ctrl+e", "edit_code", "Edit Code"),
-        ("ctrl+s", "switch_model", "Switch Model"),
-        ("ctrl+c", "quit", "Quit"),
-    ]
-
-    def compose(self) -> ComposeResult:
-        yield Header()
-        yield RichLog(id="log", auto_scroll=True, highlight=True)
-        yield Input(placeholder="Enter your prompt or /command...")
-        yield Footer()
-
-    def on_mount(self) -> None:
+    def __init__(self):
+        self.console = Console()
         self.llm_service = LLMService()
         self.executor = CodeExecutor()
         
+        # State Management
         self.model_index = 0
-        self.current_model = AVAILABLE_MODELS[self.model_index]
         self.last_code = ""
         self.last_stdout = ""
         self.last_stderr = ""
         
         system_prompt = SYSTEM_PROMPT_TEMPLATE.format(tool_descriptions=TOOL_DESCRIPTIONS)
         self.chat_history = [{"role": "system", "content": system_prompt}]
-
-        log = self.query_one(RichLog)
-        log.write(Panel("--- Vibe Coder Agent ---", style="bold blue"))
-        self.update_status()
-        log.write(Panel("Enter your prompt, or /help for commands.", style="green"))
-        self.query_one(Input).focus()
-
-    def update_status(self) -> None:
-        self.sub_title = f"Model: {self.current_model['name']}"
-
+        
     def _render_panel(self, content, title, style):
-        self.query_one(RichLog).write(Panel(content, title=title, style=style, border_style=style))
+        """Helper to render a styled panel."""
+        self.console.print(Panel(content, title=title, style=style, border_style=style))
 
-    def action_switch_model(self) -> None:
-        self.model_index = (self.model_index + 1) % len(AVAILABLE_MODELS)
-        self.current_model = AVAILABLE_MODELS[self.model_index]
-        self.update_status()
-        self._render_panel(f"Model switched to {self.current_model['name']}", "[System]", "green")
+    def _execute_tool_call(self, tool_call: dict):
+        tool_name = tool_call.get("name")
+        tool_args = tool_call.get("arguments", {})
+        self._render_panel(f"Executing tool '{tool_name}' with arguments: {tool_args}", "[Tool Call]", "yellow")
+        
+        if tool_name in AVAILABLE_TOOLS:
+            tool_function = AVAILABLE_TOOLS[tool_name]
+            try:
+                return tool_function(**tool_args)
+            except Exception as e:
+                return {"error": f"Exception during tool execution: {e}"}
+        else:
+            return {"error": f"Tool '{tool_name}' not found."}
 
-    def action_run_code(self) -> None:
-        if not self.last_code:
-            self._render_panel("No code has been generated yet to run.", "[System]", "yellow")
-            return
-        
-        self._render_panel("Executing last generated code...", "[System]", "yellow")
-        stdout, stderr = self.executor.run(self.last_code)
-        
-        self.last_stdout = stdout
-        self.last_stderr = stderr
-        
-        self.chat_history.append({"role": "tool_result", "stdout": stdout, "stderr": stderr})
-        
-        if stdout: self._render_panel(stdout, "[Execution Output]", "bold white")
-        if stderr: self._render_panel(stderr, "[Execution Error]", "bold red")
-            
-    def action_edit_code(self) -> None:
-        if not self.last_code:
-            self._render_panel("No code has been generated yet to edit.", "[System]", "yellow")
-            return
-        with open(self.executor.script_path, "w") as f: f.write(self.last_code)
-        with self.suspend(): subprocess.run(["vim", self.executor.script_path])
-        with open(self.executor.script_path, "r") as f: self.last_code = f.read()
-        self._render_panel("Code updated from editor. Press Ctrl+R to run.", "[System]", "green")
-
-    def handle_command(self, command_line: str) -> None:
+    def handle_command(self, command_line: str) -> bool:
         parts = command_line.strip().split(' ', 1)
         cmd = parts[0].lower()
 
@@ -120,18 +80,14 @@ class VibeCoderApp(App):
 [bold]Available Commands:[/bold]
   /help               - Show this help message
   /copy               - Copy the last context to the system clipboard
-  /read               - Read and process a task from /tmp/vibe_coder_task.txt
+  /run                - Run the last generated code block
+  /edit               - Edit the last generated code block in vim
+  /model              - Cycle to the next model
   /ollama, /flash, /pro - Switch to a specific model
   /quit, /bye         - Exit the application
-
-[bold]Hotkeys:[/bold]
-  Ctrl+S              - Cycle to the next model
-  Ctrl+R              - Run the last generated code block
-  Ctrl+E              - Edit the last generated code block in vim
             """
             self._render_panel(help_text, "[Help]", "blue")
         
-        # REVISED: /copy command with clipboard support
         elif cmd == "/copy":
             buffer_content = []
             buffer_content.append("--- [LAST GENERATED CODE] ---\n" + self.last_code)
@@ -146,129 +102,142 @@ class VibeCoderApp(App):
 
             full_buffer = "\n".join(buffer_content)
 
-            # Check if xclip is available
             if shutil.which("xclip"):
                 try:
                     subprocess.run(
                         ["xclip", "-selection", "clipboard"],
-                        input=full_buffer,
-                        text=True,
-                        check=True
+                        input=full_buffer, text=True, check=True
                     )
                     self._render_panel("Context successfully copied to clipboard.", "[System]", "green")
                 except Exception as e:
                     self._render_panel(f"Failed to copy to clipboard: {e}", "[System]", "red")
             else:
-                # Fallback to file if xclip is not found
                 output_path = "/tmp/vibe_coder_copy_buffer.txt"
                 try:
-                    with open(output_path, "w") as f:
-                        f.write(full_buffer)
+                    with open(output_path, "w") as f: f.write(full_buffer)
                     self._render_panel(f"xclip not found. Context written to {output_path}", "[System]", "yellow")
                 except Exception as e:
                     self._render_panel(f"Failed to write to {output_path}: {e}", "[System]", "red")
 
-        elif cmd == "/read":
-            self._render_panel("Attempting to read task from file...", "[System]", "yellow")
-            tool_result = AVAILABLE_TOOLS["read_and_archive_task"]()
-            if "error" in tool_result:
-                self._render_panel(tool_result["error"], "[System Error]", "red")
-            elif "content" in tool_result:
-                self._render_panel(f"Task read and archived. Injecting content as new prompt.", "[System]", "green")
-                self.call(self.process_prompt, tool_result["content"])
+        elif cmd == "/run":
+            if not self.last_code:
+                self._render_panel("No code has been generated yet to run.", "[System]", "yellow")
+            else:
+                self._render_panel("Executing last generated code...", "[System]", "yellow")
+                stdout, stderr = self.executor.run(self.last_code)
+                self.last_stdout, self.last_stderr = stdout, stderr
+                self.chat_history.append({"role": "tool", "tool_name": "code_executor", "content": json.dumps({"stdout": stdout, "stderr": stderr})})
+                if stdout: self._render_panel(stdout, "[Execution Output]", "bold white")
+                if stderr: self._render_panel(stderr, "[Execution Error]", "bold red")
 
-        elif cmd in ["/quit", "/bye"]: self.exit()
+        elif cmd == "/edit":
+            if not self.last_code:
+                self._render_panel("No code has been generated yet to edit.", "[System]", "yellow")
+            else:
+                with open(self.executor.script_path, "w") as f: f.write(self.last_code)
+                try:
+                    subprocess.run(["vim", self.executor.script_path], check=True)
+                    with open(self.executor.script_path, "r") as f: self.last_code = f.read()
+                    self._render_panel("Code updated from editor. Use /run to execute.", "[System]", "green")
+                except Exception as e:
+                     self._render_panel(f"Failed to open vim: {e}", "[System Error]", "red")
+
+        elif cmd == "/model":
+            self.model_index = (self.model_index + 1) % len(AVAILABLE_MODELS)
+            self._render_panel(f"Model switched to {AVAILABLE_MODELS[self.model_index]['name']}", "[System]", "green")
+
         elif cmd in ["/ollama", "/flash", "/pro"]:
-            target_model_type = cmd[1:]
-            if target_model_type == "ollama": self.model_index = 0
-            elif target_model_type == "flash": self.model_index = 1
-            elif target_model_type == "pro": self.model_index = 2
-            self.current_model = AVAILABLE_MODELS[self.model_index]
-            self.update_status()
-            self._render_panel(f"Model switched to {self.current_model['name']}", "[System]", "green")
+            target = cmd[1:]
+            if target == "ollama": self.model_index = 0
+            elif target == "flash": self.model_index = 1
+            elif target == "pro": self.model_index = 2
+            self._render_panel(f"Model switched to {AVAILABLE_MODELS[self.model_index]['name']}", "[System]", "green")
+
+        elif cmd in ["/quit", "/bye"]:
+            return False
         else:
             self._render_panel(f"Unknown command: {cmd}", "[System]", "red")
-            
-    def _parse_and_render_response(self, response_text: str):
-        self.last_code = ""
-        log = self.query_one(RichLog)
-        parts = response_text.split("```python")
-        if parts[0].strip():
-            log.write(Panel(Markdown(parts[0].strip()), title="[Agent Response]", style="cyan", border_style="cyan"))
-        if len(parts) > 1:
-            code_part = parts[1].split("```")[0]
-            self.last_code = code_part.strip()
-            log.write(Panel(Syntax(self.last_code, "python", theme="monakai", line_numbers=True), title="[Generated Code]", style="magenta", border_style="magenta"))
+        
+        return True
 
-    def _execute_tool_call(self, tool_call: dict):
-        tool_name = tool_call.get("name")
-        tool_args = tool_call.get("arguments", {})
-        self._render_panel(f"Executing tool '{tool_name}' with arguments: {tool_args}", "[Tool Call]", "yellow")
-        if tool_name in AVAILABLE_TOOLS:
-            tool_function = AVAILABLE_TOOLS[tool_name]
-            try: return tool_function(**tool_args)
-            except Exception as e: return {"error": f"Exception: {e}"}
-        else: return {"error": f"Tool '{tool_name}' not found."}
-
-    async def process_prompt(self, prompt: str) -> None:
+    def process_prompt(self, prompt: str):
         self._render_panel(prompt, "[User Prompt]", "blue")
         self.chat_history.append({"role": "user", "content": prompt})
 
         max_turns = 5
         for _ in range(max_turns):
-            self._render_panel("Thinking...", "[Agent]", "yellow")
-            self.screen.refresh()
-            response_text = self.llm_service.generate(self.current_model, self.chat_history)
+            current_model = AVAILABLE_MODELS[self.model_index]
             
+            full_response = ""
             try:
-                response_json = json.loads(response_text)
+                with self.console.status("[bold green]Agent is thinking...[/bold green]"):
+                    response_stream = self.llm_service.generate_stream(current_model, self.chat_history)
+                    
+                    # CORRECTED: Just print the streaming chunks directly
+                    for chunk in response_stream:
+                        self.console.print(chunk, end="")
+                        full_response += chunk
+                self.console.print() # Final newline after stream
+            except Exception as e:
+                self._render_panel(f"An error occurred during streaming: {e}", "[System Error]", "red")
+                return
+
+            try:
+                response_json = json.loads(full_response)
                 if "tool_call" in response_json:
                     tool_call = response_json["tool_call"]
-                    self.chat_history.append({"role": "assistant", "content": response_text})
+                    # We still render the tool call for clarity
+                    self._render_panel(json.dumps(response_json, indent=2), "[Tool Call]", "yellow")
+                    self.chat_history.append({"role": "assistant", "content": full_response})
+                    
                     tool_result = self._execute_tool_call(tool_call)
                     self._render_panel(json.dumps(tool_result, indent=2), "[Tool Result]", "yellow")
+                    
                     self.chat_history.append({"role": "tool", "tool_name": tool_call.get("name"), "content": json.dumps(tool_result)})
                     continue 
+
             except (json.JSONDecodeError, TypeError, KeyError):
-                self.chat_history.append({"role": "assistant", "content": response_text})
-                self.rerender_history()
+                self.chat_history.append({"role": "assistant", "content": full_response})
+                
+                # The response was already printed. Now we just check for a code block
+                # and re-render it with syntax highlighting.
+                self.last_code = ""
+                parts = full_response.split("```python")
+                if len(parts) > 1:
+                    code_part = parts[1].split("```")[0]
+                    self.last_code = code_part.strip()
+                    self._render_panel(Syntax(self.last_code, "python", theme="monakai", line_numbers=True), "[Generated Code]", "magenta")
+                
                 break
         else:
             self._render_panel("Agent reached maximum turns.", "[System Error]", "red")
 
-    def rerender_history(self):
-        log = self.query_one(RichLog)
-        log.clear()
-        log.write(Panel("--- Vibe Coder Agent ---", style="bold blue"))
-        log.write(Panel("Enter your prompt, or /help for commands.", style="green"))
-        for turn in self.chat_history[1:]:
-             if turn['role'] == 'user': self._render_panel(turn['content'], "[User Prompt]", "blue")
-             elif turn['role'] == 'assistant':
-                 try:
-                    content_json = json.loads(turn['content'])
-                    if 'tool_call' in content_json:
-                        tool_name = content_json['tool_call'].get('name')
-                        tool_args = content_json['tool_call'].get('arguments')
-                        self._render_panel(f"Decided to call tool '{tool_name}' with args: {tool_args}", "[Tool Call]", "yellow")
-                    else: self._parse_and_render_response(turn['content'])
-                 except (json.JSONDecodeError, TypeError): self._parse_and_render_response(turn['content'])
-             elif turn['role'] == 'tool': self._render_panel(turn['content'], f"[Tool Result: {turn.get('tool_name')}]", "yellow")
+    def run(self):
+        """The main loop for the command-line interface."""
+        self.console.print(Panel("--- Vibe Coder Agent ---", style="bold blue"))
+        self.console.print(Panel(f"Starting with model: {AVAILABLE_MODELS[self.model_index]['name']}. Use /help for commands.", style="green"))
 
-    async def on_input_submitted(self, message: Input.Submitted) -> None:
-        prompt = message.value
-        self.query_one(Input).clear()
-        
-        if prompt.startswith("/"):
-            self._render_panel(prompt, "[Command]", "blue")
-            self.handle_command(prompt)
-            return
-        
-        await self.process_prompt(prompt)
+        while True:
+            try:
+                prompt = Prompt.ask("[bold]>[/bold]")
+                
+                if prompt.startswith("/"):
+                    if not self.handle_command(prompt):
+                        break
+                else:
+                    self.process_prompt(prompt)
+
+            except KeyboardInterrupt:
+                self.console.print("\nExiting.")
+                break
+            except Exception as e:
+                self.console.print(f"[bold red]An unexpected error occurred: {e}[/bold red]")
 
 def main():
+    """Run the CLI application."""
     load_dotenv()
-    app = VibeCoderApp()
-    app.run()
+    cli = AgentCLI()
+    cli.run()
 
 if __name__ == "__main__":
     main()
