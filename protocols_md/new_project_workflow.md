@@ -1,3 +1,14 @@
+---
+protocol_name: new_project_workflow
+description: A step-by-step workflow for creating a new, git-initialized project, setting it as active, and creating a remote GitHub repository.
+version: "1.0"
+---
+
+# New Project Workflow
+
+This protocol guides the agent through the process of creating a new project, initializing a Git repository, creating a remote GitHub repository, and setting the new project as the active project.
+
+```json
 {
   "protocol_name": "new_project_workflow",
   "version": "1.0",
@@ -24,7 +35,7 @@
       }
     },
     {
-      "step_id": "initialize_git',
+      "step_id": "initialize_git",
       "name": "Initialize Git Repository",
       "description": "Initialize a new git repository within the project directory.",
       "type": "tool_call",
@@ -66,3 +77,4 @@
     }
   ]
 }
+```
