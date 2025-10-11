@@ -14,6 +14,11 @@
       "protocol_name": "read_task_protocol",
       "file_path": "protocols/read_task_protocol.json",
       "description": "Defines the process for reading and archiving a task from a file."
+    },
+    {
+      "protocol_name": "new_project_workflow",
+      "file_path": "protocols/new_project_protocol.json",
+      "description": "A step-by-step workflow for creating a new project, initializing git, and setting up a remote GitHub repository."
     }
   ]
 }

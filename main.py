@@ -4,6 +4,7 @@ import os
 import subprocess
 import json
 import shutil
+import re
 from dotenv import load_dotenv
 
 from rich.console import Console
@@ -26,13 +27,18 @@ AVAILABLE_MODELS = [
 
 # --- System Prompt ---
 SYSTEM_PROMPT_TEMPLATE = (
-    "You are an expert Python coding agent named Vibe Coder. Your purpose is to be a helpful assistant in a rapid, iterative development workflow. "
-    "Your primary directive is to write and execute code to answer user requests. You must follow this reasoning process:\n"
-    "1.  **Analyze the Request:** Understand the user's ultimate goal.\n"
-    "2.  **Use Tools First:** Before writing any code or answering questions about the local environment (files, directories, system state), you **MUST** use a tool to get accurate, real-time information. **DO NOT GUESS OR HALLUCINATE ANSWERS.** If you need to know what files are in a directory, you must use the `list_project_files` tool.\n"
-    "3.  **Tool Call Procedure:** To use a tool, you must respond with **ONLY** a JSON object with a single key 'tool_call'.\n"
-    "4.  **Synthesize Final Answer:** After you receive a `[Tool Result]`, your next and final job is to synthesize that information into a human-readable answer. If the original request also asked for code, you should now provide an explanation and the code, using the information you gathered from the tool.\n"
-    "5.  **Code Generation:** When you provide code, first give a brief explanation, then provide the complete, executable Python code within a single markdown code block.\n"
+    "You are an expert Python coding agent named Vibe Coder. Your purpose is to be a helpful assistant. "
+    "You MUST follow these rules:\n"
+    "1.  **Analyze the Request:** Understand the user's goal.\n"
+    "2.  **Use Tools First:** If the user asks about files or the environment, you MUST use a tool. DO NOT GUESS. To use a tool, respond with ONLY the JSON for the tool call.\n"
+    "3.  **Synthesize Final Answer:** After receiving a tool result, you must formulate a final, natural-language answer for the user.\n"
+    "4.  **Strict Formatting:** When providing a final answer with code, you MUST first provide a brief explanation, then a single, complete, executable Python code block. "
+    "Here is an example of a perfect response format:\n"
+    "This is a brief explanation of the code that lists the current directory.\n\n"
+    "```python\n"
+    "import os\n"
+    "print(os.getcwd())\n"
+    "```\n\n"
     "{tool_descriptions}"
 )
 
@@ -44,7 +50,6 @@ class AgentCLI:
         self.llm_service = LLMService()
         self.executor = CodeExecutor()
         
-        # State Management
         self.model_index = 0
         self.last_code = ""
         self.last_stdout = ""
@@ -54,8 +59,24 @@ class AgentCLI:
         self.chat_history = [{"role": "system", "content": system_prompt}]
         
     def _render_panel(self, content, title, style):
-        """Helper to render a styled panel."""
         self.console.print(Panel(content, title=title, style=style, border_style=style))
+
+    def _parse_and_render_response(self, response_text: str):
+        self.last_code = ""
+        code_match = re.search(r"```python\n(.*?)```", response_text, re.DOTALL)
+        
+        if code_match:
+            code = code_match.group(1).strip()
+            text_before = response_text[:code_match.start()].strip()
+            
+            if text_before:
+                self._render_panel(Markdown(text_before), "[Agent Response]", "cyan")
+            
+            self.last_code = code
+            self._render_panel(Syntax(self.last_code, "python", theme="monokai", line_numbers=True), "[Generated Code]", "magenta")
+            
+        else:
+            self._render_panel(Markdown(response_text), "[Agent Response]", "cyan")
 
     def _execute_tool_call(self, tool_call: dict):
         tool_name = tool_call.get("name")
@@ -71,6 +92,69 @@ class AgentCLI:
         else:
             return {"error": f"Tool '{tool_name}' not found."}
 
+    def _execute_protocol(self, protocol_path: str):
+        """Loads and executes a protocol from a JSON file."""
+        try:
+            with open(protocol_path, "r") as f:
+                protocol = json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError) as e:
+            self._render_panel(f"Error loading protocol {protocol_path}: {e}", "[System Error]", "red")
+            return
+
+        self._render_panel(f"Executing Protocol: {protocol.get('protocol_name')}", "[Protocol Engine]", "bold blue")
+        
+        context = {}  # To store outputs from steps
+
+        for step in protocol.get("steps", []):
+            step_id = step.get("step_id")
+            step_type = step.get("type")
+            self._render_panel(f"Executing Step: {step.get('name')}", f"[Protocol Step: {step_id}]", "blue")
+
+            try:
+                if step_type == "interaction":
+                    user_input = Prompt.ask(f"[bold yellow]{step.get('prompt')}[/bold yellow]")
+                    context[step_id] = {"user_input": user_input}
+
+                elif step_type == "tool_call":
+                    args = step.get("arguments", {})
+                    # Substitute arguments from context
+                    for key, value in args.items():
+                        if isinstance(value, str) and value.startswith("{") and value.endswith("}"):
+                            parts = value[1:-1].split('.')
+                            ref_step_id, ref_key = parts[0], parts[1]
+                            args[key] = context.get(ref_step_id, {}).get(ref_key)
+                    
+                    tool_result = self._execute_tool_call({"name": step["tool_name"], "arguments": args})
+                    self._render_panel(json.dumps(tool_result, indent=2), "[Tool Result]", "yellow")
+                    
+                    if "error" in tool_result and tool_result["error"]:
+                        self._render_panel(f"Error in step {step_id}: {tool_result['error']}", "[Protocol Error]", "red")
+                        return # Stop execution on error
+                    
+                    # Store designated outputs in context
+                    context[step_id] = {}
+                    for out_key, out_val_str in step.get("outputs", {}).items():
+                        if isinstance(out_val_str, str) and out_val_str.startswith("{") and out_val_str.endswith("}"):
+                             ref_key = out_val_str[1:-1].split('.')[1]
+                             context[step_id][out_key] = tool_result.get(ref_key)
+
+
+                elif step_type == "response":
+                    message = step.get("message", "")
+                    # Substitute values from context
+                    for key, value in context.items():
+                        for sub_key, sub_value in value.items():
+                            message = message.replace(f"{{{key}.{sub_key}}}", str(sub_value))
+                    self._render_panel(Markdown(message), "[Protocol Response]", "green")
+
+            except Exception as e:
+                self._render_panel(f"An unexpected error occurred during step {step_id}: {e}", "[Protocol Error]", "red")
+                return
+        
+        self._render_panel(f"Protocol '{protocol.get('protocol_name')}' finished.", "[Protocol Engine]", "bold blue")
+
+
+
     def handle_command(self, command_line: str) -> bool:
         parts = command_line.strip().split(' ', 1)
         cmd = parts[0].lower()
@@ -79,6 +163,7 @@ class AgentCLI:
             help_text = """
 [bold]Available Commands:[/bold]
   /help               - Show this help message
+  /newproject         - Start the workflow to create a new project
   /copy               - Copy the last context to the system clipboard
   /run                - Run the last generated code block
   /edit               - Edit the last generated code block in vim
@@ -88,6 +173,9 @@ class AgentCLI:
             """
             self._render_panel(help_text, "[Help]", "blue")
         
+        elif cmd == "/newproject":
+            self._execute_protocol("protocols/new_project_protocol.json")
+
         elif cmd == "/copy":
             buffer_content = []
             buffer_content.append("--- [LAST GENERATED CODE] ---\n" + self.last_code)
@@ -172,21 +260,16 @@ class AgentCLI:
             try:
                 with self.console.status("[bold green]Agent is thinking...[/bold green]"):
                     response_stream = self.llm_service.generate_stream(current_model, self.chat_history)
-                    
-                    # CORRECTED: Just print the streaming chunks directly
                     for chunk in response_stream:
-                        self.console.print(chunk, end="")
                         full_response += chunk
-                self.console.print() # Final newline after stream
             except Exception as e:
-                self._render_panel(f"An error occurred during streaming: {e}", "[System Error]", "red")
+                self._render_panel(f"An error occurred during API call: {e}", "[System Error]", "red")
                 return
 
             try:
                 response_json = json.loads(full_response)
                 if "tool_call" in response_json:
                     tool_call = response_json["tool_call"]
-                    # We still render the tool call for clarity
                     self._render_panel(json.dumps(response_json, indent=2), "[Tool Call]", "yellow")
                     self.chat_history.append({"role": "assistant", "content": full_response})
                     
@@ -198,16 +281,7 @@ class AgentCLI:
 
             except (json.JSONDecodeError, TypeError, KeyError):
                 self.chat_history.append({"role": "assistant", "content": full_response})
-                
-                # The response was already printed. Now we just check for a code block
-                # and re-render it with syntax highlighting.
-                self.last_code = ""
-                parts = full_response.split("```python")
-                if len(parts) > 1:
-                    code_part = parts[1].split("```")[0]
-                    self.last_code = code_part.strip()
-                    self._render_panel(Syntax(self.last_code, "python", theme="monakai", line_numbers=True), "[Generated Code]", "magenta")
-                
+                self._parse_and_render_response(full_response)
                 break
         else:
             self._render_panel("Agent reached maximum turns.", "[System Error]", "red")
@@ -219,7 +293,7 @@ class AgentCLI:
 
         while True:
             try:
-                prompt = Prompt.ask("[bold]>[/bold]")
+                prompt = Prompt.ask("[bold]>[/bold] [dim](/help for commands)[/dim]")
                 
                 if prompt.startswith("/"):
                     if not self.handle_command(prompt):

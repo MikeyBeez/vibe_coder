@@ -1,10 +1,121 @@
 # ~/vibe_coder/app/tools.py
 
 import os
+import subprocess
 from typing import Dict, Any
+
+# --- Constants ---
+WORKSPACE_DIR = os.path.abspath("workspace")
+ACTIVE_PROJECT_FILE = os.path.join(WORKSPACE_DIR, ".active_project")
+
+
+# --- Tool Functions ---
+
+def create_project_directory(project_name: str) -> Dict[str, Any]:
+    """
+    Creates a new project directory inside the workspace.
+
+    Args:
+        project_name (str): The name for the new project directory.
+
+    Returns:
+        A dictionary containing the absolute path of the new directory or an error.
+    """
+    if not os.path.exists(WORKSPACE_DIR):
+        os.makedirs(WORKSPACE_DIR)
+
+    project_path = os.path.join(WORKSPACE_DIR, project_name)
+
+    if os.path.exists(project_path):
+        return {"error": f"Project directory '{project_name}' already exists."}
+
+    try:
+        os.makedirs(project_path)
+        return {"success": True, "project_path": project_path}
+    except Exception as e:
+        return {"error": f"Failed to create directory: {e}"}
+
+def initialize_git_repository(project_path: str) -> Dict[str, Any]:
+    """
+    Initializes a new Git repository in the specified directory and makes an initial commit.
+
+    Args:
+        project_path (str): The absolute path to the project directory.
+
+    Returns:
+        A dictionary indicating success or failure.
+    """
+    if not os.path.isdir(project_path):
+        return {"error": "Project path does not exist or is not a directory."}
+
+    try:
+        # git init
+        subprocess.run(["git", "init"], cwd=project_path, check=True, capture_output=True)
+        
+        # Create a README and make an initial commit
+        with open(os.path.join(project_path, "README.md"), "w") as f:
+            f.write("# New Project\n")
+        
+        subprocess.run(["git", "add", "README.md"], cwd=project_path, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "Initial commit"], cwd=project_path, check=True, capture_output=True)
+        
+        return {"success": True, "message": "Git repository initialized and initial commit made."}
+    except subprocess.CalledProcessError as e:
+        return {"error": f"Git command failed: {e.stderr.decode()}"}
+    except Exception as e:
+        return {"error": f"An unexpected error occurred: {e}"}
+
+def create_github_repository(project_path: str, project_name: str) -> Dict[str, Any]:
+    """
+    Creates a new public GitHub repository and links it to the local project.
+    Requires the GitHub CLI ('gh') to be installed and authenticated.
+
+    Args:
+        project_path (str): The absolute path to the local git repository.
+        project_name (str): The desired name for the GitHub repository.
+
+    Returns:
+        A dictionary containing the remote URL or an error.
+    """
+    try:
+        result = subprocess.run(
+            ["gh", "repo", "create", project_name, "--public", "--source=.", "--remote=origin", "--push"],
+            cwd=project_path,
+            check=True,
+            capture_output=True,
+            text=True
+        )
+        # The URL is the last line of the output
+        repo_url = result.stdout.strip().split('\n')[-1]
+        return {"success": True, "repo_url": repo_url}
+    except FileNotFoundError:
+        return {"error": "GitHub CLI ('gh') not found. Please install it and authenticate."}
+    except subprocess.CalledProcessError as e:
+        return {"error": f"GitHub CLI command failed: {e.stderr}"}
+    except Exception as e:
+        return {"error": f"An unexpected error occurred: {e}"}
+
+def set_active_project(project_path: str) -> Dict[str, Any]:
+    """
+    Sets the active project by writing its path to the .active_project file.
+
+    Args:
+        project_path (str): The absolute path to the active project directory.
+
+    Returns:
+        A dictionary indicating success or failure.
+    """
+    try:
+        with open(ACTIVE_PROJECT_FILE, "w") as f:
+            f.write(project_path)
+        return {"success": True, "message": f"Active project set to '{project_path}'."}
+    except Exception as e:
+        return {"error": f"Failed to set active project: {e}"}
+
 
 def list_project_files(path: str = ".") -> Dict[str, Any]:
     """
+
     Lists files and directories within the project's root folder.
     This tool is sandboxed to the project directory and cannot access parent directories.
 
@@ -35,9 +146,7 @@ def list_project_files(path: str = ".") -> Dict[str, Any]:
             "contents": items
         }
     except Exception as e:
-        return {
-            "error": f"An unexpected error occurred: {e}"
-        }
+        return {"error": f"An unexpected error occurred: {e}"}
 
 def read_and_archive_task(filepath: str = "/tmp/vibe_coder_task.txt") -> Dict[str, Any]:
     """
@@ -64,13 +173,9 @@ def read_and_archive_task(filepath: str = "/tmp/vibe_coder_task.txt") -> Dict[st
             "archived_to": archive_path
         }
     except FileNotFoundError:
-        return {
-            "error": f"Task file not found at '{filepath}'. Please create it first."
-        }
+        return {"error": f"Task file not found at '{filepath}'. Please create it first."}
     except Exception as e:
-        return {
-            "error": f"An unexpected error occurred while reading or archiving the file: {e}"
-        }
+        return {"error": f"An unexpected error occurred while reading or archiving the file: {e}"}
 
 
 # --- Tool Registry ---
@@ -78,6 +183,10 @@ def read_and_archive_task(filepath: str = "/tmp/vibe_coder_task.txt") -> Dict[st
 AVAILABLE_TOOLS = {
     "list_project_files": list_project_files,
     "read_and_archive_task": read_and_archive_task,
+    "create_project_directory": create_project_directory,
+    "initialize_git_repository": initialize_git_repository,
+    "create_github_repository": create_github_repository,
+    "set_active_project": set_active_project,
 }
 
 # --- Tool Descriptions for the LLM ---
@@ -100,6 +209,8 @@ Example:
 Here are the available tools:
 - `list_project_files(path: str = ".")`: Lists files and directories within the project's root folder. The 'path' argument must be a relative path from the project root.
 - `read_and_archive_task(filepath: str = "/tmp/vibe_coder_task.txt")`: Reads a task file from a temporary location and archives it by renaming it to '.old'. This is used to inject external tasks into the conversation.
+- `create_project_directory(project_name: str)`: Creates a new project directory inside the 'workspace/'.
+- `initialize_git_repository(project_path: str)`: Initializes a new Git repository in the specified directory, adds a README, and makes an initial commit. 'project_path' must be an absolute path.
+- `create_github_repository(project_path: str, project_name: str)`: Creates a public GitHub repository and links it to the local project. Requires the GitHub CLI ('gh') to be installed and authenticated. 'project_path' must be an absolute path.
+- `set_active_project(project_path: str)`: Sets the active project by writing its absolute path to the 'workspace/.active_project' file.
 """
-
-
