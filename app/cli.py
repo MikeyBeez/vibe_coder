@@ -230,12 +230,6 @@ class AgentCLI:
                         for event in self.agent.process_prompt(prompt):
                             if event["type"] == "tool_call":
                                 self._render_panel(json.dumps(event["call"], indent=2), "[Tool Call]", "yellow")
-                                tool_name = event["call"]["name"]
-                                tool_args = event["call"]["arguments"]
-                                tool_result = self.agent._execute_tool_call({"name": tool_name, "arguments": tool_args})
-                                self._render_panel(json.dumps(tool_result, indent=2), "[Tool Result]", "yellow")
-                                if tool_result.get("error"):
-                                    self._render_panel(f"Error executing tool {tool_name}: {tool_result['error']}", "[Tool Error]", "red")
                             elif event["type"] == "tool_result":
                                 self._render_panel(json.dumps(event["result"], indent=2), "[Tool Result]", "yellow")
                             elif event["type"] == "final_response":
@@ -243,6 +237,11 @@ class AgentCLI:
                                     self._render_panel(Markdown(event["text"]), "[Agent Response]", "cyan")
                                 if event["code"]:
                                     self._render_panel(Syntax(event["code"], "python", theme="monokai", line_numbers=True), "[Generated Code]", "magenta")
+                            elif event["type"] == "code_execution":
+                                if event["stdout"]:
+                                    self._render_panel(event["stdout"], "[Execution Output]", "bold white")
+                                if event["stderr"]:
+                                    self._render_panel(event["stderr"], "[Execution Error]", "bold red")
                             elif event["type"] == "error":
                                 self._render_panel(event["content"], "[System Error]", "red")
 

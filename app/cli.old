@@ -3,20 +3,19 @@ import shutil
 import subprocess
 import os
 import re
-import readline  # Import readline for command history
+import readline
 
 from rich.console import Console
 from rich.prompt import Prompt
 from rich.panel import Panel
 from rich.syntax import Syntax
 from rich.markdown import Markdown
-from rich.live import Live  # Import Live for dynamic status line
 
 from .agent import Agent
 from .protocol_manager import ProtocolManager
 from .project_manager import ProjectManager
 
-HISTORY_FILE = os.path.expanduser("~/.vibe_coder_history")  # Define history file path
+HISTORY_FILE = os.path.expanduser("~/.vibe_coder_history")
 
 
 class AgentCLI:
@@ -24,20 +23,17 @@ class AgentCLI:
 
     def __init__(self):
         self.console = Console()
-        self.project_manager = ProjectManager()  # Instantiate ProjectManager first
-        self.agent = Agent(self.project_manager)  # Pass ProjectManager to Agent
+        self.project_manager = ProjectManager()
+        self.agent = Agent(self.project_manager)
         self.protocol_manager = ProtocolManager()
 
-        # Initial sync of projects from the workspace directory
-        from .tools import WORKSPACE_DIR  # Import WORKSPACE_DIR from tools
+        from .tools import WORKSPACE_DIR
         self.project_manager.sync_workspace_projects(WORKSPACE_DIR)
 
-        # Add the vibe_coder project itself to the database if not already present
         vibe_coder_path = os.getcwd()
         if not self.project_manager.get_project("vibe_coder"):
             self.project_manager.add_project("vibe_coder", vibe_coder_path, "The main Vibe Coder project.")
 
-        # Load command history
         if os.path.exists(HISTORY_FILE):
             readline.read_history_file(HISTORY_FILE)
 
@@ -46,8 +42,7 @@ class AgentCLI:
         active_project = self.project_manager.get_active_project()
         project_name = active_project["project_name"] if active_project else "None"
         model_name = self.agent.get_current_model_name()
-        # token_count = self.agent.get_current_token_count()  # To be implemented later
-        token_info = "(Tokens: N/A)"  # Placeholder
+        token_info = "(Tokens: N/A)"
 
         return f"[bold blue]Project:[/bold blue] {project_name} | [bold green]Model:[/bold green] {model_name} {token_info}"
 
@@ -57,7 +52,7 @@ class AgentCLI:
 
     def _execute_protocol(self, protocol_name: str):
         """Loads and executes a protocol from the database, handling UI interactions."""
-        protocol_data = self.protocol_manager.get_protocol(protocol_name)  # Get from DB
+        protocol_data = self.protocol_manager.get_protocol(protocol_name)
 
         if not protocol_data:
             self._render_panel(f"Error: Protocol '{protocol_name}' not found.", "[System Error]", "red")
@@ -71,10 +66,8 @@ class AgentCLI:
 
         if json_match:
             protocol_steps_json = json_match.group(1)
-            # Remove the JSON block from the markdown_content to get only fuzzy notes
             fuzzy_notes_content = markdown_content[:json_match.start()] + markdown_content[json_match.end():]
 
-        # Add fuzzy notes to agent's chat history as context
         if fuzzy_notes_content.strip():
             self.agent.chat_history.append({"role": "protocol_context", "content": fuzzy_notes_content.strip()})
 
@@ -158,7 +151,7 @@ class AgentCLI:
             self._render_panel(help_text, "[Help]", "blue")
 
         elif cmd == "/newproject":
-            self._execute_protocol("new_project_workflow")  # Use protocol name
+            self._execute_protocol("new_project_workflow")
 
         elif cmd == "/selectproject":
             self._execute_protocol("list_and_select_project")
@@ -176,7 +169,6 @@ class AgentCLI:
             self._render_panel("Protocols synced successfully.", "[System]", "green")
 
         elif cmd == "/copy":
-            # Implementation for /copy command
             pass
 
         elif cmd == "/run":
@@ -194,7 +186,6 @@ class AgentCLI:
             if not self.agent.last_code:
                 self._render_panel("No code has been generated yet to edit.", "[System]", "yellow")
             else:
-                # Uses the agent's executor path
                 script_path = self.agent.executor.script_path
                 with open(script_path, "w") as f:
                     f.write(self.agent.last_code)
@@ -225,43 +216,45 @@ class AgentCLI:
         """The main loop for the command-line interface."""
         self._render_panel(f"[bold magenta]BOB[/bold magenta]", title="[System]", style="bold blue")
 
-        with Live(self._get_status_info(), screen=True, refresh_per_second=4) as live:
-            while True:
-                try:
-                    prompt = Prompt.ask("[bold]>[/bold] [dim](/help for commands)[/dim]")
+        while True:
+            try:
+                self.console.print(self._get_status_info())
+                prompt = Prompt.ask("[bold]>[/bold] [dim](/help for commands)[/dim]")
 
-                    if prompt.startswith("/"):
-                        if not self.handle_command(prompt):
-                            break
-                    else:
-                        self._render_panel(prompt, "[User Prompt]", "blue")
-                        with self.console.status("[bold green]Bob is pondering the mysteries of code...[/bold green]"):
-                            for event in self.agent.process_prompt(prompt):
-                                if event["type"] == "tool_call":
-                                    self._render_panel(json.dumps(event["call"], indent=2), "[Tool Call]", "yellow")
-                                    tool_name = event["call"]["name"]
-                                    tool_args = event["call"]["arguments"]
-                                    tool_result = self.agent._execute_tool_call({"name": tool_name, "arguments": tool_args})
-                                    self._render_panel(json.dumps(tool_result, indent=2), "[Tool Result]", "yellow")
-                                    if tool_result.get("error"):
-                                        self._render_panel(f"Error executing tool {tool_name}: {tool_result['error']}", "[Tool Error]", "red")
-                                elif event["type"] == "tool_result":
-                                    self._render_panel(json.dumps(event["result"], indent=2), "[Tool Result]", "yellow")
-                                elif event["type"] == "final_response":
-                                    if event["text"]:
-                                        self._render_panel(Markdown(event["text"]), "[Agent Response]", "cyan")
-                                    if event["code"]:
-                                        self._render_panel(Syntax(event["code"], "python", theme="monokai", line_numbers=True), "[Generated Code]", "magenta")
-                                elif event["type"] == "error":
-                                    self._render_panel(event["content"], "[System Error]", "red")
+                if prompt.startswith("/"):
+                    if not self.handle_command(prompt):
+                        break
+                else:
+                    self._render_panel(prompt, "[User Prompt]", "blue")
+                    with self.console.status("[bold green]Bob is pondering the mysteries of code...[/bold green]"):
+                        for event in self.agent.process_prompt(prompt):
+                            if event["type"] == "tool_call":
+                                self._render_panel(json.dumps(event["call"], indent=2), "[Tool Call]", "yellow")
+                                tool_name = event["call"]["name"]
+                                tool_args = event["call"]["arguments"]
+                                tool_result = self.agent._execute_tool_call({"name": tool_name, "arguments": tool_args})
+                                self._render_panel(json.dumps(tool_result, indent=2), "[Tool Result]", "yellow")
+                                if tool_result.get("error"):
+                                    self._render_panel(f"Error executing tool {tool_name}: {tool_result['error']}", "[Tool Error]", "red")
+                            elif event["type"] == "tool_result":
+                                self._render_panel(json.dumps(event["result"], indent=2), "[Tool Result]", "yellow")
+                            elif event["type"] == "final_response":
+                                if event["text"]:
+                                    self._render_panel(Markdown(event["text"]), "[Agent Response]", "cyan")
+                                if event["code"]:
+                                    self._render_panel(Syntax(event["code"], "python", theme="monokai", line_numbers=True), "[Generated Code]", "magenta")
+                            elif event["type"] == "code_execution":
+                                if event["stdout"]:
+                                    self._render_panel(event["stdout"], "[Execution Output]", "bold white")
+                                if event["stderr"]:
+                                    self._render_panel(event["stderr"], "[Execution Error]", "bold red")
+                            elif event["type"] == "error":
+                                self._render_panel(event["content"], "[System Error]", "red")
 
-                    live.update(self._get_status_info())  # Update status after each interaction
+            except KeyboardInterrupt:
+                self.console.print("\nExiting.")
+                break
+            except Exception as e:
+                self.console.print(f"[bold red]An unexpected error occurred: {e}[/bold red]")
 
-                except KeyboardInterrupt:
-                    self.console.print("\nExiting.")
-                    break
-                except Exception as e:
-                    self.console.print(f"[bold red]An unexpected error occurred: {e}[/bold red]")
-                finally:
-                    # Save command history on exit
-                    readline.write_history_file(HISTORY_FILE)
+        readline.write_history_file(HISTORY_FILE)
