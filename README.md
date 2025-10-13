@@ -1,5 +1,3 @@
-cd docs
-❯ ll
 total 8
 -rw-rw-r-- 1 bee bee 6860 Oct 12 19:16 code_report.md
 ❯ cat code_report.md
