@@ -2,6 +2,15 @@ import os
 import subprocess
 from typing import Dict, Any
 from .project_manager import ProjectManager
+from .tools_library.create_project_directory import create_project_directory
+from .tools_library.initialize_git_repository import initialize_git_repository
+from .tools_library.create_github_repository import create_github_repository
+from .tools_library.set_active_project import set_active_project
+from .tools_library.list_project_files import list_project_files
+from .tools_library.read_and_archive_task import read_and_archive_task
+from .tools_library.list_projects import list_projects
+from .tools_library.run_linter_formatter import run_linter_formatter
+from .tools_library.search_project_files import search_project_files
 
 # --- Constants ---
 WORKSPACE_DIR = os.path.abspath("workspace")
@@ -11,190 +20,138 @@ project_manager = ProjectManager()
 
 # --- Tool Functions ---
 
-def create_project_directory(project_name: str) -> Dict[str, Any]:
+
+
+
+
+
+
+
+
+
+
+
+def delete_project_file(file_path: str) -> Dict[str, Any]:
     """
-    Creates a new project directory inside the workspace and adds it to the project database.
-
-    Args:
-        project_name (str): The name for the new project directory.
-
-    Returns:
-        A dictionary containing the absolute path of the new directory or an error.
-    """
-    if not os.path.exists(WORKSPACE_DIR):
-        os.makedirs(WORKSPACE_DIR)
-
-    project_path = os.path.join(WORKSPACE_DIR, project_name)
-
-    if os.path.exists(project_path):
-        return {"error": f"Project directory '{project_name}' already exists."}
-
-    try:
-        os.makedirs(project_path)
-        # Add to project database
-        add_result = project_manager.add_project(project_name, project_path, f"Project created via newproject workflow.")
-        if add_result.get("error"):
-            # If adding to DB fails, try to clean up the created directory
-            os.rmdir(project_path)
-            return {"error": f"Failed to add project to database: {add_result.get('error')}"}
-
-        return {"success": True, "project_path": project_path}
-    except Exception as e:
-        return {"error": f"Failed to create directory or add to database: {e}"}
-
-def initialize_git_repository(project_path: str) -> Dict[str, Any]:
-    """
-    Initializes a new Git repository in the specified directory and makes an initial commit.
-
-    Args:
-        project_path (str): The absolute path to the project directory.
-
-    Returns:
-        A dictionary indicating success or failure.
-    """
-    if not os.path.isdir(project_path):
-        return {"error": "Project path does not exist or is not a directory."}
-
-    try:
-        # git init
-        subprocess.run(["git", "init"], cwd=project_path, check=True, capture_output=True)
-        
-        # Create a README and make an initial commit
-        with open(os.path.join(project_path, "README.md"), "w") as f:
-            f.write("# New Project\n")
-        
-        subprocess.run(["git", "add", "README.md"], cwd=project_path, check=True, capture_output=True)
-        subprocess.run(["git", "commit", "-m", "Initial commit"], cwd=project_path, check=True, capture_output=True)
-        
-        return {"success": True, "message": "Git repository initialized and initial commit made."}
-    except subprocess.CalledProcessError as e:
-        return {"error": f"Git command failed: {e.stderr.decode()}"}
-    except Exception as e:
-        return {"error": f"An unexpected error occurred: {e}"}
-
-def create_github_repository(project_path: str, project_name: str) -> Dict[str, Any]:
-    """
-    Creates a new public GitHub repository and links it to the local project.
-    Requires the GitHub CLI ('gh') to be installed and authenticated.
-
-    Args:
-        project_path (str): The absolute path to the local git repository.
-        project_name (str): The desired name for the GitHub repository.
-
-    Returns:
-        A dictionary containing the remote URL or an error.
-    """
-    try:
-        result = subprocess.run(
-            ["gh", "repo", "create", project_name, "--public", "--source=.", "--remote=origin", "--push"],
-            cwd=project_path,
-            check=True,
-            capture_output=True,
-            text=True
-        )
-        # The URL is the last line of the output
-        repo_url = result.stdout.strip().split('\n')[-1]
-        return {"success": True, "repo_url": repo_url}
-    except FileNotFoundError:
-        return {"error": "GitHub CLI ('gh') not found. Please install it and authenticate."}
-    except subprocess.CalledProcessError as e:
-        return {"error": f"GitHub CLI command failed: {e.stderr}"}
-    except Exception as e:
-        return {"error": f"An unexpected error occurred: {e}"}
-
-def set_active_project(project_name: str) -> Dict[str, Any]:
-    """
-    Sets the active project in the database.
-
-    Args:
-        project_name (str): The name of the project to set as active.
-
-    Returns:
-        A dictionary indicating success or failure.
-    """
-    set_result = project_manager.set_active_project(project_name)
-    if set_result.get("success"):
-        return {"success": True, "message": f"Project '{project_name}' set as active."}
-    else:
-        return {"error": set_result.get("error")}
-
-def list_project_files(path: str = ".") -> Dict[str, Any]:
-    """
-    Lists files and directories within the currently active project's root folder.
+    Deletes a specified file or empty directory within the currently active project's root folder.
     This tool is sandboxed to the active project directory and cannot access parent directories.
 
     Args:
-        path (str): A relative path within the active project. Defaults to the root (".").
+        file_path (str): A relative path to the file or directory within the active project to delete.
 
     Returns:
-        A dictionary containing the result or an error message.
+        A dictionary indicating success or an error message.
     """
     active_project = project_manager.get_active_project()
     if not active_project:
         return {"error": "No active project set. Please use /selectproject first."}
 
     project_root = active_project["project_path"]
-    target_path = os.path.abspath(os.path.join(project_root, path))
+    target_path = os.path.abspath(os.path.join(project_root, file_path))
 
     # Security check: Ensure the target path is within the project root.
     if not target_path.startswith(project_root):
-        return {
-            "error": "Access denied. Path is outside the active project directory."
-        }
+        return {"error": "Access denied. Path is outside the active project directory."}
 
     try:
-        if not os.path.isdir(target_path):
-            return {
-                "error": f"Path '{path}' is not a valid directory."
-            }
-        
-        items = os.listdir(target_path)
-        return {
-            "path": path,
-            "contents": items
-        }
+        if os.path.isfile(target_path):
+            os.remove(target_path)
+            return {"success": True, "message": f"File '{file_path}' deleted successfully."}
+        elif os.path.isdir(target_path):
+            # Only allow deleting empty directories for safety
+            if not os.listdir(target_path):
+                os.rmdir(target_path)
+                return {"success": True, "message": f"Empty directory '{file_path}' deleted successfully."}
+            else:
+                return {"error": f"Directory '{file_path}' is not empty. Only empty directories can be deleted."}
+        else:
+            return {"error": f"Path '{file_path}' does not exist or is not a file/directory."}
     except Exception as e:
         return {"error": f"An unexpected error occurred: {e}"}
 
-def read_and_archive_task(filepath: str = "/tmp/vibe_coder_task.txt") -> Dict[str, Any]:
+
+def write_project_file(file_path: str, content: str) -> Dict[str, Any]:
     """
-    Reads the content of a specified task file and then renames it by appending '.old'.
-    This prevents the same task from being read multiple times.
+    Writes content to a specified file within the currently active project's root folder.
+    This tool is sandboxed to the active project directory and cannot access parent directories.
+    If the file does not exist, it will be created. If it exists, its content will be overwritten.
 
     Args:
-        filepath (str): The absolute path to the task file. Defaults to '/tmp/vibe_coder_task.txt'.
+        file_path (str): A relative path to the file within the active project.
+        content (str): The content to write to the file.
+
+    Returns:
+        A dictionary indicating success or an error message.
+    """
+    active_project = project_manager.get_active_project()
+    if not active_project:
+        return {"error": "No active project set. Please use /selectproject first."}
+
+    project_root = active_project["project_path"]
+    target_path = os.path.abspath(os.path.join(project_root, file_path))
+
+    # Security check: Ensure the target path is within the project root.
+    if not target_path.startswith(project_root):
+        return {"error": "Access denied. Path is outside the active project directory."}
+
+    try:
+        # Ensure the directory exists before writing the file
+        os.makedirs(os.path.dirname(target_path), exist_ok=True)
+        with open(target_path, "w") as f:
+            f.write(content)
+        return {"success": True, "message": f"File '{file_path}' written successfully."}
+    except Exception as e:
+        return {"error": f"An unexpected error occurred: {e}"}
+
+
+def read_project_file(file_path: str) -> Dict[str, Any]:
+    """
+    Reads the content of a specified file within the currently active project's root folder.
+    This tool is sandboxed to the active project directory and cannot access parent directories.
+
+    Args:
+        file_path (str): A relative path to the file within the active project.
 
     Returns:
         A dictionary containing the file's content or an error message.
     """
-    try:
-        with open(filepath, "r") as f:
-            content = f.read()
-        
-        # Archive the file by renaming it
-        archive_path = f"{filepath}.old"
-        os.rename(filepath, archive_path)
-        
+    active_project = project_manager.get_active_project()
+    if not active_project:
+        return {"error": "No active project set. Please use /selectproject first."}
+
+    project_root = active_project["project_path"]
+
+    target_path = os.path.abspath(os.path.join(project_root, file_path))
+
+    # Security check: Ensure the target path is within the project root.
+
+    if not target_path.startswith(project_root):
+
         return {
-            "success": True,
-            "content": content,
-            "archived_to": archive_path
+
+            "error": "Access denied. Path is outside the active project directory."
+
         }
-    except FileNotFoundError:
-        return {"error": f"Task file not found at '{filepath}'. Please create it first."}
+
+    try:
+
+        if not os.path.isfile(target_path):
+
+            return {
+
+                "error": f"Path '{file_path}' is not a valid file."
+
+            }
+
+        with open(target_path, "r") as f:
+
+            content = f.read()
+
+        return {"success": True, "content": content}
+
     except Exception as e:
-        return {"error": f"An unexpected error occurred while reading or archiving the file: {e}"}
 
-def list_projects() -> Dict[str, Any]:
-    """
-    Lists all projects in the database.
-
-    Returns:
-        A dictionary containing a list of project names or an error.
-    """
-    projects = project_manager.list_projects()
-    project_names = [p["project_name"] for p in projects]
-    return {"success": True, "projects": project_names}
+        return {"error": f"An unexpected error occurred: {e}"}
 
 
 # --- Tool Registry ---
@@ -207,6 +164,11 @@ AVAILABLE_TOOLS = {
     "create_github_repository": create_github_repository,
     "set_active_project": set_active_project,
     "list_projects": list_projects,
+    "run_linter_formatter": run_linter_formatter,
+    "read_project_file": read_project_file,
+    "write_project_file": write_project_file,
+    "delete_project_file": delete_project_file,
+    "search_project_files": search_project_files,
 }
 
 # --- Tool Descriptions for the LLM ---
@@ -234,4 +196,9 @@ Here are the available tools:
 - `create_github_repository(project_path: str, project_name: str)`: Creates a public GitHub repository and links it to the local project. Requires the GitHub CLI ('gh') to be installed and authenticated. 'project_path' must be an absolute path.
 - `set_active_project(project_name: str)`: Sets the specified project as the active project in the database. The project must already exist in the database.
 - `list_projects()`: Lists the names of all projects currently managed in the database.
+- `run_linter_formatter(command: str, path: str = ".")`: Executes a specified linter or formatter command (e.g., "ruff check .", "black .") within a given directory. 'path' must be a relative path from the active project root. Requires an active project to be set.
+- `read_project_file(file_path: str)`: Reads the content of a specified file within the currently active project's root folder. The 'file_path' argument must be a relative path from the active project root. Requires an active project to be set.
+- `write_project_file(file_path: str, content: str)`: Writes content to a specified file within the currently active project's root folder. The 'file_path' argument must be a relative path from the active project root. If the file does not exist, it will be created. If it exists, its content will be overwritten. Requires an active project to be set.
+- `delete_project_file(file_path: str)`: Deletes a specified file or empty directory within the currently active project's root folder. The 'file_path' argument must be a relative path from the active project root. Requires an active project to be set.
+- `search_project_files(pattern: str, path: str = ".")`: Searches for a regular expression pattern within the content of files in the currently active project's root folder. The 'pattern' argument is the regex to search for, and 'path' is a relative path to start the search from. Requires an active project to be set.
 """
